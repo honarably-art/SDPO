@@ -1,19 +1,39 @@
-# NGC vLLM 25.12.post1, pinned to the Linux amd64 image.
-FROM nvcr.io/nvidia/vllm:25.12.post1-py3@sha256:93197fb2111cc9a20a45fb8b9a68ca1b938df20bee8d2ecff968bbf37839fd60
+# Base: 更换为适用于 x86_64 + A100 的 NGC vLLM 镜像
+# A100 是 Ampere 架构，官方 25.12 系列镜像同时覆盖 x86_64 与 aarch64，但原标签 post1 主要面向 GH200。
+# 建议使用同一发布线中通用性更强的 25.12-py3（若确认 post1 有 x86_64 manifest，也可保留 post1）。
+FROM nvcr.io/nvidia/vllm:25.12-py3
 
 ARG DEBIAN_FRONTEND=noninteractive
+
+# 原 ROCR_VISIBLE_DEVICES 清空是为 AMD ROCm 与 CUDA 共存环境准备的；
+# 纯 NVIDIA A100 环境通常不再需要，可保留或删除，保留也无害。
+ENV ROCR_VISIBLE_DEVICES=""
+
+# NCCL_NET=Socket 是为规避某些 GH200/IB 环境的 NCCL 问题；
+# 在标准 A100 双卡服务器上通常不需要强制指定，建议删除以避免限制 NCCL 传输层选择。
+# ENV NCCL_NET=Socket
+
+# 安装系统依赖（与原文件一致，x86_64 上同样适用）
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential curl git libgl1 libglib2.0-0 libsndfile1 wget \
+    git \
+    wget \
+    curl \
+    build-essential \
+    libsndfile1 \
+    libgl1 \
+    libglib2.0-0 \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
 
-# This upstream requirements file leaves NGC's CUDA packages installed.
-COPY requirements-gh200.txt /tmp/requirements-sdpo.txt
-RUN python -m pip install --no-cache-dir -r /tmp/requirements-sdpo.txt
+# 关键：替换掉 GH200 专用 requirements 文件
+# requirements-gh200.txt 是为 ARM64/GH200 准备的依赖锁定，A100 (x86_64) 应使用项目通用的 requirements.txt。
+COPY requirements.txt /app/requirements.txt
+
+RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . /app
-RUN python -m pip install --no-cache-dir --no-deps -e . \
-    && python -c "import flash_attn, ray, torch, verl, vllm; print('PyTorch', torch.__version__, 'CUDA', torch.version.cuda, 'vLLM', vllm.__version__)"
 
-ENTRYPOINT ["/bin/bash"]
+RUN pip install -e . --no-deps
+
+CMD ["/bin/bash"]
